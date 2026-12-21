@@ -1,8 +1,8 @@
-# Managed CI: do not edit job logic here. Change parameters, or the shared workflows in srobroek/ci-workflows.
-# This repo has no shared-workflow caller: the verifier is the standard-library test run below, and its check context
-# is `verify (3.12)`. A pull request runs Python 3.12 (the documented minimum, README) and skips the steps only when
-# every changed path is a known non-input (Markdown, .gitignore, renovate config). The merge queue (`merge_group`),
-# the nightly run, `main` pushes, release-candidate tags and manual runs test Python 3.12 and 3.15 on the full suite.
+# This workflow is maintained in this repo: it calls no shared workflow, and the verifier is the standard-library test
+# run below. Its check contexts are `verify (3.12)` and `verify (3.15)`. Every event tests Python 3.12 (the documented
+# minimum, README) and 3.15. A pull request skips the test steps only when every changed path (both sides of a rename)
+# is a known non-input (Markdown, .gitignore, renovate config). The merge queue (`merge_group`), the nightly run,
+# `main` pushes, release-candidate tags and manual runs always run the full suite.
 # Branch pushes other than `main` get no run of their own: the pull request run covers them.
 name: ci
 
@@ -31,8 +31,8 @@ jobs:
     timeout-minutes: 10
     strategy:
       matrix:
-        # 3.12 is the documented minimum (README). Only a pull request is limited to it.
-        python-version: ${{ fromJSON(github.event_name == 'pull_request' && '["3.12"]' || '["3.12","3.15"]') }}
+        # 3.12 is the documented minimum (README); 3.15 is the newest version under test.
+        python-version: ["3.12", "3.15"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
