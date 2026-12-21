@@ -1,8 +1,26 @@
+# Managed CI: do not edit job logic here. Change parameters, or the shared workflows in srobroek/ci-workflows.
+# This repo has no shared-workflow caller: the verifier is the standard-library test run below, and its check context
+# is `verify (3.12)`. A pull request runs Python 3.12 (the documented minimum, README) and skips the steps only when
+# every changed path is a known non-input (Markdown, .gitignore, renovate config). The merge queue (`merge_group`),
+# the nightly run, `main` pushes, release-candidate tags and manual runs test Python 3.12 and 3.15 on the full suite.
+# Branch pushes other than `main` get no run of their own: the pull request run covers them.
 name: ci
 
 on:
   push:
+    branches: [main]
+    tags: ["v*-rc.*"]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}-{2}', github.event_name, github.sha, github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -10,15 +28,45 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       matrix:
-        python-version: ["3.12", "3.15"] # 3.12 is the documented minimum (README)
+        # 3.12 is the documented minimum (README). Only a pull request is limited to it.
+        python-version: ${{ fromJSON(github.event_name == 'pull_request' && '["3.12"]' || '["3.12","3.15"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+          persist-credentials: false
+      - name: Select the run
+        id: select
+        shell: bash
+        run: |
+          # Unknown path runs everything: skip only when every changed path (both sides of a rename) is listed.
+          # On a pull request the checkout is the merge commit, whose first parent is the base.
+          run=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            paths=$(git diff --name-only --no-renames HEAD^1 HEAD)
+            # An empty diff is not proof of a docs-only change.
+            if [ -n "$paths" ]; then
+              run=false
+              while IFS= read -r path; do
+                case "$path" in
+                  *.md | .gitignore | .github/renovate.json5) ;;
+                  *) run=true ;;
+                esac
+              done <<< "$paths"
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "run=$run"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        if: steps.select.outputs.run == 'true'
         with:
           python-version: ${{ matrix.python-version }}
       - name: Unit tests
+        if: steps.select.outputs.run == 'true'
         run: python -m unittest discover -s tests -t . -v
       - name: Baseline acceptance
+        if: steps.select.outputs.run == 'true'
         run: python checks/acceptance.py baseline
